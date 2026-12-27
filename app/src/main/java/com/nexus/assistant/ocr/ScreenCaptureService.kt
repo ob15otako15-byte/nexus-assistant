@@ -24,6 +24,7 @@ import com.example.NexusApplication
 import com.example.R
 import com.nexus.assistant.core.NotificationChannels
 import com.nexus.assistant.core.Routes
+import com.nexus.assistant.floating.FloatingAssistantService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,7 +33,9 @@ import kotlinx.coroutines.launch
 
 /**
  * Single-shot MediaProjection foreground service for user-initiated screen OCR.
- * Stops immediately after capturing one frame and sending extracted text to OcrScreen.
+ * Stops immediately after capturing one frame.
+ * When launched with EXTRA_RETURN_TO_OVERLAY=true from the floating bubble, delivers
+ * the extracted text right back to FloatingAssistantService WITHOUT leaving the current app!
  */
 class ScreenCaptureService : Service() {
 
@@ -42,11 +45,14 @@ class ScreenCaptureService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val handler = Handler(Looper.getMainLooper())
     private var captured = false
+    private var returnToOverlay = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         NotificationChannels.ensureAll(this)
+        returnToOverlay = intent?.getBooleanExtra(EXTRA_RETURN_TO_OVERLAY, false) ?: false
+
         val notification = NotificationCompat.Builder(this, NotificationChannels.CAPTURE_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(getString(R.string.fgs_capture_title))
@@ -69,6 +75,7 @@ class ScreenCaptureService : Service() {
         }
 
         if (resultCode != Activity.RESULT_OK || resultData == null) {
+            if (returnToOverlay) FloatingAssistantService.restoreAfterCancel(applicationContext)
             cleanupAndStop()
             return START_NOT_STICKY
         }
@@ -76,17 +83,21 @@ class ScreenCaptureService : Service() {
         val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val projection = mgr.getMediaProjection(resultCode, resultData)
         if (projection == null) {
+            if (returnToOverlay) FloatingAssistantService.restoreAfterCancel(applicationContext)
             cleanupAndStop()
             return START_NOT_STICKY
         }
         mediaProjection = projection
         projection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
+                if (!captured && returnToOverlay) {
+                    FloatingAssistantService.showScreenTextResult(applicationContext, "", blockedOrEmpty = true)
+                }
                 cleanupAndStop()
             }
         }, handler)
 
-        // Small delay lets consent dialog dismiss cleanly before reading frame
+        // Small delay lets consent dialog dismiss cleanly before grabbing the frame
         handler.postDelayed({ captureSingleFrame(projection) }, 550L)
         return START_NOT_STICKY
     }
@@ -104,8 +115,10 @@ class ScreenCaptureService : Service() {
             wm.defaultDisplay.getRealMetrics(metrics)
         }
 
-        val w = (metrics.widthPixels / 2).coerceAtLeast(480)
-        val h = (metrics.heightPixels / 2).coerceAtLeast(800)
+        // Capture at sharp resolution (up to 1080p width) for crisp OCR accuracy
+        val scale = if (metrics.widthPixels > 1080) 1080f / metrics.widthPixels else 1f
+        val w = (metrics.widthPixels * scale).toInt().coerceAtLeast(480)
+        val h = (metrics.heightPixels * scale).toInt().coerceAtLeast(800)
         val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
         imageReader = reader
 
@@ -144,12 +157,22 @@ class ScreenCaptureService : Service() {
                     if (text.isNotBlank()) {
                         app.container.repository.saveOcr(text, "SCREEN", OcrEngine.ENGINE_LABEL)
                     }
-                    app.container.deliverOcrResult(text)
-                    val openIntent = Intent(applicationContext, MainActivity::class.java).apply {
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        putExtra(MainActivity.EXTRA_TARGET_ROUTE, Routes.OCR)
+
+                    if (returnToOverlay) {
+                        // Deliver straight to the floating bubble panel — user stays in current app!
+                        FloatingAssistantService.showScreenTextResult(
+                            applicationContext,
+                            text,
+                            blockedOrEmpty = text.isBlank()
+                        )
+                    } else {
+                        app.container.deliverOcrResult(text)
+                        val openIntent = Intent(applicationContext, MainActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            putExtra(MainActivity.EXTRA_TARGET_ROUTE, Routes.OCR)
+                        }
+                        startActivity(openIntent)
                     }
-                    startActivity(openIntent)
                     cleanupAndStop()
                 }
             } finally {
@@ -157,9 +180,14 @@ class ScreenCaptureService : Service() {
             }
         }, handler)
 
-        // Safety timeout so service never lingers if system blocks secure window
+        // Safety timeout so service never lingers if system blocks a secure window
         handler.postDelayed({
-            if (!captured) cleanupAndStop()
+            if (!captured) {
+                if (returnToOverlay) {
+                    FloatingAssistantService.showScreenTextResult(applicationContext, "", blockedOrEmpty = true)
+                }
+                cleanupAndStop()
+            }
         }, 5000L)
     }
 
@@ -182,6 +210,7 @@ class ScreenCaptureService : Service() {
     companion object {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
+        const val EXTRA_RETURN_TO_OVERLAY = "return_to_overlay"
         private const val NOTIF_ID = 4102
     }
 }

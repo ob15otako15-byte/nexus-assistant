@@ -306,24 +306,24 @@ def main() -> int:
             print("::warning::TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not set; skipping Telegram notification.")
         return 0
 
-    # Fallback when Google Drive secrets are not configured yet
-    print("::warning::Google Drive secrets (GDRIVE_CLIENT_ID, GDRIVE_CLIENT_SECRET, GDRIVE_REFRESH_TOKEN) are not configured yet.")
+    # Direct Telegram delivery (default when Google Drive secrets are not set)
     if has_telegram:
         if size_bytes <= TELEGRAM_MAX_BYTES:
             caption = (
-                f"NEXUS Android APK - Build #{build_number} (v{app_version} • arm64-v8a • {size_mb:.2f} MB)\n"
-                f"SHA-256: {short_sha}…\n"
-                f"(ملاحظة: أضف أسرار Google Drive حتى تُحفظ النسخ في NEXUS APK Builds)"
+                f"🚀 NEXUS Android APK - Build #{build_number}\n"
+                f"الإصدار: v{app_version} • arm64-v8a • {size_mb:.2f} MB\n"
+                f"SHA-256: {short_sha}…"
             )
             send_telegram_document(bot_token, chat_id, apk_path, caption)
-            print("Fallback: APK sent directly to Telegram because size is under 50 MB.")
+            print("APK delivered directly to Telegram successfully.")
         else:
             msg = (
-                f"✅ تم بناء NEXUS Build #{build_number} بنجاح ({size_mb:.2f} MB).\n"
-                f"أضف أسرار Google Drive في GitHub Secrets لرفع النسخ تلقائياً وإرسال الرابط هنا.\n"
-                f"حالياً يمكنك تحميل الـ APK من GitHub Actions → Artifacts."
+                f"✅ تم بناء NEXUS Build #{build_number} بنجاح ({size_mb:.2f} MB) "
+                f"لكنه أكبر من حد بوت التليگرام (50 MB). نزّله من GitHub Actions → Artifacts."
             )
             send_telegram_message(bot_token, chat_id, msg)
+    else:
+        print("::warning::TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not set; skipping Telegram delivery.")
     return 0
 
 

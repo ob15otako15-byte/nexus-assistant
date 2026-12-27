@@ -22,6 +22,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.NexusApplication
@@ -30,6 +31,7 @@ import com.nexus.assistant.core.ClipboardUtils
 import com.nexus.assistant.core.NotificationChannels
 import com.nexus.assistant.core.Routes
 import com.nexus.assistant.domain.TextUtilities
+import com.nexus.assistant.ocr.ScreenCapturePermissionActivity
 import com.nexus.assistant.translation.TranslateOutcome
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,8 +44,8 @@ import kotlin.math.abs
 
 /**
  * Real TYPE_APPLICATION_OVERLAY floating assistant bubble + expandable panel.
- * Respects Android overlay permission, foreground service type (specialUse on API 34+),
- * pause/resume/stop notification actions, edge snapping, and saved bubble position.
+ * Includes stay-in-app Screen Text Grab (single-shot MediaProjection OCR -> direct tap-to-copy
+ * lines & Copy All right inside the overlay WITHOUT ever leaving the current app!).
  */
 class FloatingAssistantService : Service() {
 
@@ -77,11 +79,45 @@ class FloatingAssistantService : Service() {
                 startForegroundWithNotification()
                 return START_STICKY
             }
-            ACTION_RESUME -> {
+            ACTION_RESUME, ACTION_RESTORE -> {
                 isPaused = false
-                bubbleView?.visibility = View.VISIBLE
-                updatePreferenceState(enabled = true, paused = false)
+                if (!Settings.canDrawOverlays(this)) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 startForegroundWithNotification()
+                if (bubbleView == null) {
+                    serviceScope.launch {
+                        val app = applicationContext as NexusApplication
+                        val prefs = app.container.preferences.settingsFlow.first()
+                        createBubble(prefs.floatingX, prefs.floatingY, prefs.floatingOpacity)
+                    }
+                } else {
+                    bubbleView?.visibility = View.VISIBLE
+                }
+                updatePreferenceState(enabled = true, paused = false)
+                return START_STICKY
+            }
+            ACTION_SHOW_SCREEN_TEXT -> {
+                isPaused = false
+                if (!Settings.canDrawOverlays(this)) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                startForegroundWithNotification()
+                val text = intent.getStringExtra(EXTRA_EXTRACTED_TEXT).orEmpty()
+                val emptyOrBlocked = intent.getBooleanExtra(EXTRA_BLOCKED_OR_EMPTY, false)
+                if (bubbleView == null) {
+                    serviceScope.launch {
+                        val app = applicationContext as NexusApplication
+                        val prefs = app.container.preferences.settingsFlow.first()
+                        createBubble(prefs.floatingX, prefs.floatingY, prefs.floatingOpacity)
+                        showScreenTextCopyPanel(text, emptyOrBlocked)
+                    }
+                } else {
+                    bubbleView?.visibility = View.VISIBLE
+                    showScreenTextCopyPanel(text, emptyOrBlocked)
+                }
                 return START_STICKY
             }
         }
@@ -221,7 +257,6 @@ class FloatingAssistantService : Service() {
                     if (!moved) {
                         if (panelView == null) showPanel() else removePanel()
                     } else {
-                        // Snap smoothly to nearest horizontal screen edge
                         val screenW = resources.displayMetrics.widthPixels
                         params.x = if (params.x + size / 2 < screenW / 2) dp(8) else screenW - size - dp(8)
                         runCatching { windowManager?.updateViewLayout(bubble, params) }
@@ -241,17 +276,35 @@ class FloatingAssistantService : Service() {
         runCatching { windowManager?.addView(bubble, params) }
     }
 
+    private fun makeActionBtn(label: String, accentHex: String, onClick: () -> Unit): Button {
+        return Button(this).apply {
+            text = label
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(accentHex))
+                cornerRadius = dp(12).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(40)
+            ).apply { bottomMargin = dp(6) }
+            setOnClickListener { onClick() }
+        }
+    }
+
     private fun showPanel() {
         removePanel()
         isExpanded = false
         val app = applicationContext as NexusApplication
-        val panelWidth = dp(290)
+        val panelWidth = dp(300)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(14), dp(14), dp(14))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#EE0B1120"))
+                setColor(Color.parseColor("#F00B1120"))
                 cornerRadius = dp(22).toFloat()
                 setStroke(dp(1), Color.parseColor("#6600E5FF"))
             }
@@ -268,18 +321,18 @@ class FloatingAssistantService : Service() {
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
+        val modeBtn = TextView(this).apply {
+            text = "⤢"
+            setTextColor(Color.parseColor("#A78BFA"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        }
         val closeBtn = TextView(this).apply {
             text = "✕"
             setTextColor(Color.parseColor("#CBD5E1"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             setPadding(dp(10), dp(6), dp(10), dp(6))
             setOnClickListener { removePanel() }
-        }
-        val modeBtn = TextView(this).apply {
-            text = "⤢"
-            setTextColor(Color.parseColor("#A78BFA"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
         }
         headerRow.addView(title)
         headerRow.addView(modeBtn)
@@ -289,16 +342,16 @@ class FloatingAssistantService : Service() {
         val outputScroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(74)
+                dp(68)
             ).apply {
                 topMargin = dp(8)
                 bottomMargin = dp(10)
             }
         }
         val outputText = TextView(this).apply {
-            text = "جاهز • Ready — اختر إجراءً سريعاً بالأسفل"
+            text = "جاهز • اضغط «نسخ نص الشاشة» لسحب النص فوراً دون خروج"
             setTextColor(Color.parseColor("#E2E8F0"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setPadding(dp(10), dp(8), dp(10), dp(8))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#FF141E33"))
@@ -311,32 +364,21 @@ class FloatingAssistantService : Service() {
         modeBtn.setOnClickListener {
             isExpanded = !isExpanded
             val lp = outputScroll.layoutParams
-            lp.height = if (isExpanded) dp(180) else dp(74)
+            lp.height = if (isExpanded) dp(180) else dp(68)
             outputScroll.layoutParams = lp
         }
 
-        fun makeActionBtn(label: String, accentHex: String, onClick: () -> Unit): Button {
-            return Button(this).apply {
-                text = label
-                isAllCaps = false
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor(accentHex))
-                    cornerRadius = dp(12).toFloat()
-                }
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    dp(38)
-                ).apply { bottomMargin = dp(6) }
-                setOnClickListener { onClick() }
-            }
-        }
+        // PRIMARY FEATURE: Grab any text straight off the current screen without leaving the app!
+        root.addView(makeActionBtn("📸 نسخ نص الشاشة • Grab Screen Text", "#0B7A96") {
+            removePanel()
+            bubbleView?.visibility = View.GONE
+            ScreenCapturePermissionActivity.launch(applicationContext, returnToOverlay = true)
+        })
 
         root.addView(makeActionBtn("ترجمة الحافظة • Translate Clip", "#1E3A5F") {
             val clip = ClipboardUtils.readCurrentText(this)
             if (clip.isNullOrBlank()) {
-                outputText.text = "الحافظة فارغة • Clipboard is empty (Android restricts background reads)."
+                outputText.text = "الحافظة فارغة • Clipboard is empty."
             } else {
                 outputText.text = "جارٍ الترجمة محلياً..."
                 serviceScope.launch {
@@ -345,7 +387,7 @@ class FloatingAssistantService : Service() {
                     val dst = if (src == "ar") "en" else "ar"
                     when (val res = withContext(Dispatchers.IO) { app.container.translationEngine.translateOffline(clip, src, dst) }) {
                         is TranslateOutcome.Success -> outputText.text = "[${res.engine}]\n${res.text}"
-                        is TranslateOutcome.ModelMissing -> outputText.text = "نموذج اللغة غير محمّل — افتح الترجمة لتحميله ($src → $dst)."
+                        is TranslateOutcome.ModelMissing -> outputText.text = "نموذج اللغة غير محمّل ($src → $dst)."
                         is TranslateOutcome.Failure -> outputText.text = res.message
                     }
                 }
@@ -354,19 +396,15 @@ class FloatingAssistantService : Service() {
 
         root.addView(makeActionBtn("تلخيص محلي • Local Summary", "#2D235A") {
             val clip = ClipboardUtils.readCurrentText(this)
-            if (clip.isNullOrBlank()) {
-                outputText.text = "انسخ نصاً أولاً أو افتح NEXUS للصقه."
+            outputText.text = if (clip.isNullOrBlank()) {
+                "انسخ نصاً أولاً أو اسحب نص الشاشة بالأعلى."
             } else {
-                outputText.text = TextUtilities.extractiveSummarize(clip, 3)
+                TextUtilities.extractiveSummarize(clip, 3)
             }
         })
 
         root.addView(makeActionBtn("فتح الحافظة • Open Clipboard", "#163345") {
             openAppRoute(Routes.CLIPBOARD)
-        })
-
-        root.addView(makeActionBtn("فتح OCR • Scan Text", "#163345") {
-            openAppRoute(Routes.OCR)
         })
 
         root.addView(makeActionBtn("المساعد • Open Assistant", "#0E4A5C") {
@@ -397,9 +435,207 @@ class FloatingAssistantService : Service() {
             overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.CENTER
+        ).apply { gravity = Gravity.CENTER }
+        panelView = root
+        runCatching { windowManager?.addView(root, params) }
+    }
+
+    /**
+     * In-place overlay copy panel shown right over the user's current app after grabbing screen text.
+     * Supports 1-tap Copy All, 1-tap copy on ANY individual line, Save to Clipboard History,
+     * and quick offline Translate — ZERO app switching!
+     */
+    private fun showScreenTextCopyPanel(rawText: String, blockedOrEmpty: Boolean) {
+        removePanel()
+        val app = applicationContext as NexusApplication
+        val panelWidth = dp(316)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F50B1120"))
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), Color.parseColor("#8800E5FF"))
+            }
         }
+
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = TextView(this).apply {
+            text = "📋 نص الشاشة • اضغط للنسخ"
+            setTextColor(Color.parseColor("#00E5FF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener { removePanel() }
+        }
+        headerRow.addView(title)
+        headerRow.addView(closeBtn)
+        root.addView(headerRow)
+
+        val statusBanner = TextView(this).apply {
+            text = if (blockedOrEmpty || rawText.isBlank()) {
+                "لم يُعثر على نص لاتيني قابل للنسخ (أو الشاشة محمية)."
+            } else {
+                "اضغط أي سطر لنسخه فوراً بدون خروج من تطبيقك:"
+            }
+            setTextColor(Color.parseColor(if (blockedOrEmpty || rawText.isBlank()) "#FCD34D" else "#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        root.addView(statusBanner)
+
+        if (!blockedOrEmpty && rawText.isNotBlank()) {
+            val lines = rawText.lines().map { it.trim() }.filter { it.isNotBlank() }.take(40)
+            val scroll = ScrollView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(230)
+                ).apply { bottomMargin = dp(10) }
+            }
+            val linesContainer = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+
+            lines.forEach { line ->
+                val chip = TextView(this).apply {
+                    text = line
+                    setTextColor(Color.parseColor("#F1F5F9"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#FF152038"))
+                        cornerRadius = dp(10).toFloat()
+                        setStroke(dp(1), Color.parseColor("#3338BDF8"))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(6) }
+                    setOnClickListener {
+                        ClipboardUtils.copyText(applicationContext, line)
+                        statusBanner.text = "✓ تم نسخ السطر: ${line.take(36)}"
+                        statusBanner.setTextColor(Color.parseColor("#34D399"))
+                        background = GradientDrawable().apply {
+                            setColor(Color.parseColor("#FF0B3B2D"))
+                            cornerRadius = dp(10).toFloat()
+                            setStroke(dp(1), Color.parseColor("#8810B981"))
+                        }
+                    }
+                }
+                linesContainer.addView(chip)
+            }
+            scroll.addView(linesContainer)
+            root.addView(scroll)
+
+            root.addView(makeActionBtn("✓ نسخ الكل • Copy All", "#059669") {
+                ClipboardUtils.copyText(applicationContext, rawText)
+                statusBanner.text = "✓ تم نسخ كل النص للحافظة!"
+                statusBanner.setTextColor(Color.parseColor("#34D399"))
+                Toast.makeText(applicationContext, "تم نسخ النص إلى الحافظة", Toast.LENGTH_SHORT).show()
+            })
+
+            val rowBtns = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+
+            val saveBtn = Button(this).apply {
+                text = "حفظ بالحافظة"
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#1E3A5F"))
+                    cornerRadius = dp(12).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(4) }
+                setOnClickListener {
+                    serviceScope.launch(Dispatchers.IO) {
+                        val privacy = app.container.preferences.settingsFlow.first().privacyMode
+                        app.container.repository.saveClip(rawText, privacyMode = privacy, category = "screen")
+                        withContext(Dispatchers.Main) {
+                            statusBanner.text = "✓ تم الحفظ في سجل الحافظة"
+                            statusBanner.setTextColor(Color.parseColor("#38BDF8"))
+                        }
+                    }
+                }
+            }
+
+            val translateBtn = Button(this).apply {
+                text = "ترجمة سريعة"
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#4C1D95"))
+                    cornerRadius = dp(12).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(4) }
+                setOnClickListener {
+                    statusBanner.text = "جارٍ الترجمة محلياً..."
+                    serviceScope.launch {
+                        val detected = withContext(Dispatchers.IO) { app.container.translationEngine.detectLanguage(rawText) }
+                        val src = detected ?: "en"
+                        val dst = if (src == "ar") "en" else "ar"
+                        when (val res = withContext(Dispatchers.IO) { app.container.translationEngine.translateOffline(rawText, src, dst) }) {
+                            is TranslateOutcome.Success -> {
+                                ClipboardUtils.copyText(applicationContext, res.text)
+                                statusBanner.text = "✓ تُرجِم ونُسخ: ${res.text.take(90)}"
+                                statusBanner.setTextColor(Color.parseColor("#34D399"))
+                            }
+                            is TranslateOutcome.ModelMissing -> {
+                                statusBanner.text = "نزّل حزمة اللغة ($src → $dst) من داخل NEXUS"
+                                statusBanner.setTextColor(Color.parseColor("#FCD34D"))
+                            }
+                            is TranslateOutcome.Failure -> {
+                                statusBanner.text = res.message
+                                statusBanner.setTextColor(Color.parseColor("#FDA4AF"))
+                            }
+                        }
+                    }
+                }
+            }
+
+            rowBtns.addView(saveBtn)
+            rowBtns.addView(translateBtn)
+            root.addView(rowBtns)
+        } else {
+            root.addView(makeActionBtn("🔄 إعادة المحاولة • Retry", "#0B7A96") {
+                removePanel()
+                bubbleView?.visibility = View.GONE
+                ScreenCapturePermissionActivity.launch(applicationContext, returnToOverlay = true)
+            })
+        }
+
+        val note = TextView(this).apply {
+            text = "ملاحظة: OCR المحلي يدعم الإنجليزية/اللاتينية حالياً."
+            setTextColor(Color.parseColor("#64748B"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, 0)
+        }
+        root.addView(note)
+
+        val params = WindowManager.LayoutParams(
+            panelWidth,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.CENTER }
         panelView = root
         runCatching { windowManager?.addView(root, params) }
     }
@@ -414,9 +650,7 @@ class FloatingAssistantService : Service() {
     }
 
     private fun removePanel() {
-        panelView?.let { v ->
-            runCatching { windowManager?.removeView(v) }
-        }
+        panelView?.let { v -> runCatching { windowManager?.removeView(v) } }
         panelView = null
     }
 
@@ -448,16 +682,18 @@ class FloatingAssistantService : Service() {
         const val ACTION_START = "com.nexus.assistant.floating.START"
         const val ACTION_PAUSE = "com.nexus.assistant.floating.PAUSE"
         const val ACTION_RESUME = "com.nexus.assistant.floating.RESUME"
+        const val ACTION_RESTORE = "com.nexus.assistant.floating.RESTORE"
         const val ACTION_STOP = "com.nexus.assistant.floating.STOP"
+        const val ACTION_SHOW_SCREEN_TEXT = "com.nexus.assistant.floating.SHOW_SCREEN_TEXT"
+
+        const val EXTRA_EXTRACTED_TEXT = "extra_extracted_text"
+        const val EXTRA_BLOCKED_OR_EMPTY = "extra_blocked_or_empty"
         private const val NOTIF_ID = 4101
 
         fun start(context: Context) {
             val intent = Intent(context, FloatingAssistantService::class.java).apply { action = ACTION_START }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+            else context.startService(intent)
         }
 
         fun pause(context: Context) {
@@ -466,6 +702,22 @@ class FloatingAssistantService : Service() {
 
         fun resume(context: Context) {
             context.startService(Intent(context, FloatingAssistantService::class.java).apply { action = ACTION_RESUME })
+        }
+
+        fun restoreAfterCancel(context: Context) {
+            val intent = Intent(context, FloatingAssistantService::class.java).apply { action = ACTION_RESTORE }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+            else context.startService(intent)
+        }
+
+        fun showScreenTextResult(context: Context, text: String, blockedOrEmpty: Boolean) {
+            val intent = Intent(context, FloatingAssistantService::class.java).apply {
+                action = ACTION_SHOW_SCREEN_TEXT
+                putExtra(EXTRA_EXTRACTED_TEXT, text)
+                putExtra(EXTRA_BLOCKED_OR_EMPTY, blockedOrEmpty)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+            else context.startService(intent)
         }
 
         fun stop(context: Context) {
