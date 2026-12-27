@@ -20,6 +20,17 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val targetAbi = providers.gradleProperty("targetAbi").orNull
+    if (!targetAbi.isNullOrBlank()) {
+      ndk {
+        abiFilters += targetAbi.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+      }
+    }
+
+    androidResources {
+      localeFilters += listOf("ar", "en")
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -67,6 +78,11 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+  packaging {
+    jniLibs {
+      useLegacyPackaging = true
+    }
   }
 }
 

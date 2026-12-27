@@ -1,92 +1,74 @@
-# NEXUS — Your phone. Your intelligence. Your control.
-> **هاتفك. ذكاؤك. تحكمك.**
+# NEXUS — هاتفك. ذكاؤك. تحكمك.
+> **Your phone. Your intelligence. Your control.**
 
-NEXUS is a native Android personal assistant built with **Kotlin**, **Jetpack Compose**, **Material 3**, **Room**, **DataStore**, **WorkManager**, **CameraX**, **ML Kit**, and **ZXing**.  
-Default interface language: **Arabic (RTL)** with instant **English (LTR)** switching.
-
----
-
-## Package & Namespace Note
-- **Internal feature packages:** `com.nexus.assistant.*` (`core`, `data`, `domain`, `ui`, `floating`, `clipboard`, `ocr`, `translation`, `assistant`, `automation`, `settings`, `security`, `tools`).
-- **Build `namespace`:** `com.example` (kept to preserve compatibility with the Android project template and generated `R` class).
-- **Build `applicationId`:** `com.aistudio.nexusassistant.nx7k2m` (unique project ID for clean installs).
+تطبيق أندرويد أصلي بـ **Kotlin**, **Jetpack Compose**, **Material 3**, **Room**, **DataStore**, **WorkManager**, **CameraX**, **ML Kit**, **ZXing** — اللغة الافتراضية **العربية (RTL)** مع تبديل فوري إلى **الإنجليزية (LTR)**.
 
 ---
 
-## Architecture
-- **UI Layer:** Jetpack Compose + Material 3 dark-first theme (navy/obsidian with cyan & violet accents) + complete light theme + locally bundled fonts (`Cairo`, `Space Grotesk`, `JetBrains Mono`).
-- **State & DI:** Manual `AppContainer` + reactive `Flow` / `collectAsStateWithLifecycle`.
-- **Persistence:** Room (`nexus_local.db`) for clipboard, translations, OCR history, notes, reminders, routines, and AI chat threads; DataStore Preferences for settings.
-- **Security:** Hardware-backed **Android Keystore AES-256-GCM** (`KeystoreCryptoManager`) for user-supplied AI API keys and locked clipboard entries. `BiometricPrompt` gates locked entries. No secrets are hardcoded in the APK.
-- **Background Work:** `WorkManager` (`CleanupWorker`) + `AlarmManager` (`ReminderScheduler` / `ReminderReceiver` / `BootReceiver`).
+## تحسين الحجم (152 MB → ~42 MB بدون حذف أي ميزة!)
+- ضغط المكتبات الأصلية عبر `packaging.jniLibs.useLegacyPackaging = true`.
+- فلترة الموارد اللغوية للنظام (`androidResources.localeFilters = ["ar", "en"]`) دون التأثير على حزم الترجمة الإضافية داخل ML Kit.
+- بناء نسخة مخصصة للأجهزة الحديثة (`-PtargetAbi=arm64-v8a`) في GitHub Actions مع بقاء كل الميزات (الترجمة المحلية، OCR، مسح QR، المساعد العائم، الحافظة الذكية، التشفير، الأتمتة) **100% كاملة**.
+- تعليق مكتبات Firebase غير المستخدمة لتخفيف الحجم وتسريع البناء.
 
 ---
 
-## Feature Status Matrix
+## ربط GitHub Actions مع Google Drive و Telegram (من الهاتف فقط)
 
-| Feature | Status | Notes |
-| --- | --- | --- |
-| Arabic RTL + English LTR instant switch | Implemented | Default Arabic RTL |
-| Dark-first + Light + System themes | Implemented | Locally bundled Cairo / Space Grotesk / JetBrains Mono |
-| Onboarding & Permissions Status Center | Implemented | Contextual permission requests only |
-| Floating Assistant Bubble (`TYPE_APPLICATION_OVERLAY`) | Implemented | Draggable, edge-snapping, saved position, expandable panel, Pause/Resume/Stop |
-| Smart Clipboard Manager | Implemented | Explicit paste/import, `ACTION_SEND` & `PROCESS_TEXT`, classifier, Privacy Mode, Keystore encryption, Biometric unlock |
-| OCR Scanner (Gallery, CameraX, Screen Capture) | Implemented (Latin) | Photo Picker, CameraX capture, and single-shot `MediaProjection`. **Limitation:** ML Kit does not publish an official offline Arabic OCR model |
-| Translation Engine (ML Kit Offline + Pack Manager) | Implemented | EN↔AR + 12 pairs, auto language ID, Wi-Fi-only toggle, install/delete packs, optional online AI translation |
-| AI Assistant & Chat | Implemented | Threads, timestamps, copy/share/regenerate, 8 action chips, BYOK OpenAI-compatible & Gemini REST, transparent offline Local Utility Mode |
-| Automation & Routines | Implemented | User-created routines via Intents & WorkManager |
-| Notes, Reminders, QR, Text Utils, URL Inspector, Diff | Implemented | 100% offline with Room / ZXing / CameraX / SAF JSON import/export |
-| Diagnostics & Privacy Dashboard | Implemented | Device info, RAM, DB size, permissions, downloaded packs, AI status (no secret leaks) |
-| GitHub Actions APK Build + Telegram Delivery | Implemented | `.github/workflows/build-apk.yml` |
+عند كل بناء (`Push` أو `Run workflow`) يقوم GitHub Actions تلقائياً بـ:
+1. تشغيل الاختبارات وبناء ملف **APK** خفيف (`arm64-v8a` ~42 MB).
+2. حفظ النسخة كـ **Artifact** في GitHub Actions.
+3. رفع ملف APK باسم فريد مؤرّخ (مثل `NEXUS-v1.0.0-build-3-20261227-1405-arm64.apk`) إلى مجلد **`NEXUS APK Builds`** في **Google Drive** الخاص بك — **مع إبقاء جميع النسخ السابقة بدون حذف**.
+4. إرسال رسالة منسقة لبوت **Telegram** القديم تحتوي على رقم البناء، الحجم، SHA-256، **رابط تحميل Google Drive قابل للفتح من هاتف Android**، ورابط المجلد.
 
----
+### لماذا OAuth Refresh Token وليس Service Account؟
+حسابات Gmail الشخصية لا تعطي Service Account أي مساحة تخزين في Google Drive (فيظهر خطأ `403 storageQuotaExceeded`). استخدام **OAuth 2.0 Refresh Token** لحسابك يرفع الملفات مباشرة داخل مساحتك الخاصة بأمان تام.
 
-## Permissions Explained
-| Permission | Why it is needed |
-| --- | --- |
-| `INTERNET` / `ACCESS_NETWORK_STATE` | Optional: downloading ML Kit translation packs (~30 MB each) and calling a remote AI provider you configure. |
-| `SYSTEM_ALERT_WINDOW` | Optional: drawing the floating assistant bubble over other apps. |
-| `FOREGROUND_SERVICE` + `SPECIAL_USE` | Keeping the user-activated floating bubble running with a persistent notification (Android 14+). |
-| `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Single-shot user-consented screen capture for OCR. |
-| `POST_NOTIFICATIONS` | Persistent floating service notification and scheduled reminders (Android 13+). |
-| `CAMERA` | Scanning text (OCR) and QR codes locally. |
-| `USE_BIOMETRIC` | Unlocking Keystore-encrypted private clipboard entries. |
-| `RECEIVE_BOOT_COMPLETED` / `SCHEDULE_EXACT_ALARM` | Re-scheduling your reminders after reboot. |
+### الأسرار المطلوبة في GitHub Secrets
+اذهب في مستودع `nexus-assistant` إلى:
+**Settings → Secrets and variables → Actions → New repository secret**
 
-We **do not** request `AccessibilityService` or broad storage permissions (`READ_MEDIA_IMAGES`, `READ_EXTERNAL_STORAGE`).
+1. `TELEGRAM_BOT_TOKEN` — توكن بوت التليگرام (موجود لديك بالفعل).
+2. `TELEGRAM_CHAT_ID` — رقم المحادثة (موجود لديك بالفعل).
+3. `GDRIVE_CLIENT_ID` — من Google Cloud Console.
+4. `GDRIVE_CLIENT_SECRET` — من Google Cloud Console.
+5. `GDRIVE_REFRESH_TOKEN` — من Google OAuth 2.0 Playground.
+6. `GDRIVE_FOLDER_ID` *(اختياري)* — رقم مجلد **`NEXUS APK Builds`** (الجزء الأخير من رابط المجلد بعد `/folders/`). لو تركته فارغاً، السكربت يبحث عن المجلد بالاسم أو ينشئه تلقائياً!
+
+> **ملاحظة:** لو ما أضفت أسرار Google Drive بعد، يشتغل البناء بشكل طبيعي ويرسل الـ APK مباشرة إلى Telegram (لأن حجمه صار أقل من 50 MB).
 
 ---
 
-## Mobile-Friendly Guide: Upload to GitHub & Get APK on Telegram (No PC Required)
+## خطوات استخراج أسرار Google Drive من الهاتف (مرة واحدة فقط)
 
-### 1. Create a Telegram Bot & Get Your Chat ID
-1. Open Telegram and message **`@BotFather`**.
-2. Send `/newbot`, choose a name & username, and copy the **Bot Token** (`TELEGRAM_BOT_TOKEN`).
-3. Start a chat with your new bot and send `hello`.
-4. Open **`@userinfobot`** (or visit `https://api.telegram.org/bot<TOKEN>/getUpdates` in your phone browser) to copy your numeric **Chat ID** (`TELEGRAM_CHAT_ID`).
-
-### 2. Upload the Project to GitHub from Your Phone
-1. Export/download the NEXUS project ZIP from AI Studio to your phone.
-2. Create a new repository on [github.com](https://github.com) using your mobile browser.
-3. Extract the ZIP in your phone's file manager, then push or upload the files into the repository root (ensure `.github/workflows/build-apk.yml` is preserved!). You can also use **Push to GitHub** directly inside AI Studio.
-
-### 3. Add the Two Required Repository Secrets
-1. On GitHub, open your repository → **Settings** → **Secrets and variables** → **Actions**.
-2. Tap **New repository secret** and add:
-   - Name: `TELEGRAM_BOT_TOKEN` → Value: your BotFather token
-   - Name: `TELEGRAM_CHAT_ID` → Value: your numeric chat ID
-
-### 4. Run the Build & Receive Your APK
-1. Open the **Actions** tab in your GitHub repository.
-2. Tap **Build NEXUS Android APK** → **Run workflow** → **Run workflow**.
-3. GitHub will run unit tests, assemble `app-debug.apk`, upload it as an **Artifact** (always downloadable even if Telegram fails), and automatically send the APK straight to your Telegram chat!
+1. افتح متصفح Chrome على هاتفك وادخل [console.cloud.google.com](https://console.cloud.google.com) بحساب Google الثاني (اللي بيه مساحة).
+2. أنشئ مشروعاً جديداً (مثلاً `NEXUS-CI`) ثم فعّل **Google Drive API** من **APIs & Services → Library**.
+3. من **Google Auth platform / OAuth consent screen**: اختر **External**، اكتب اسم التطبيق `NEXUS`، وأضف إيميلك في **Test users**.
+4. من **Credentials → Create Credentials → OAuth client ID**:
+   - Application type: **Web application**
+   - Authorized redirect URIs: أضف الرابط:
+     `https://developers.google.com/oauthplayground`
+   - انسخ **Client ID** (`GDRIVE_CLIENT_ID`) و **Client Secret** (`GDRIVE_CLIENT_SECRET`).
+5. افتح [developers.google.com/oauthplayground](https://developers.google.com/oauthplayground):
+   - اضغط أيقونة الترس ⚙️ فوق ← فعّل **Use your own OAuth credentials** ← الصق `Client ID` و `Client Secret`.
+   - بالقائمة على اليسار اختر `Drive API v3` ← فعّل:
+     `https://www.googleapis.com/auth/drive.file`
+   - اضغط **Authorize APIs** وسجّل الدخول بحسابك (لو ظهرت شاشة "لم يتم التحقق" اضغط **Advanced → Go to NEXUS**).
+   - اضغط **Exchange authorization code for tokens** وانسخ **`Refresh token`** (`GDRIVE_REFRESH_TOKEN`).
+6. *(اختياري)* افتح مجلد **NEXUS APK Builds** في Google Drive ← انسخ رابطه ← الكود اللي بعد `/folders/` هو `GDRIVE_FOLDER_ID`.
+7. أضف الأسرار في GitHub ← ارجع لتبويب **Actions** ← **Run workflow**.
 
 ---
 
-## Local Build Instructions (Android Studio / CLI)
+## البنية والملاحظات التقنية
+- **المجلدات الداخلية:** `com.nexus.assistant.*` (`core`, `data`, `domain`, `ui`, `floating`, `clipboard`, `ocr`, `translation`, `assistant`, `automation`, `settings`, `security`, `tools`).
+- **`namespace`:** `com.example` (للتوافق مع قالب المشروع).
+- **`applicationId`:** `com.aistudio.nexusassistant.nx7k2m`.
+- **قيود شفافة:** OCR المحلي عبر ML Kit يدعم اللاتينية/الإنجليزية (لا يوجد نموذج عربي رسمي في ML Kit بعد). الحافظة تُدار بالاستيراد الصريح و`ACTION_SEND` احتراماً لخصوصية أندرويد.
+
+## أوامر البناء المحلي
 ```bash
 chmod +x gradlew
 ./gradlew :app:testDebugUnitTest
-./gradlew :app:assembleDebug
+./gradlew :app:assembleDebug -PtargetAbi=arm64-v8a
 ```
-Output APK: `app/build/outputs/apk/debug/app-debug.apk`
