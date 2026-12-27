@@ -1,0 +1,6 @@
+{
+  "name": "NEXUS",
+  "description": "Your phone. Your intelligence. Your control. Arabic-first RTL smart assistant with floating bubble, clipboard manager, on-device OCR, offline translation, configurable AI chat, automation, and productivity tools.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">NEXUS</string>
+    <string name="app_tagline">Your phone. Your intelligence. Your control.</string>
+    <string name="fgs_floating_channel_name">Floating Assistant</string>
+    <string name="fgs_floating_channel_desc">Persistent notification shown while the NEXUS floating bubble is active over other apps</string>
+    <string name="fgs_floating_title">NEXUS Floating Assistant Active</string>
+    <string name="fgs_floating_text">Tap the bubble for quick translate, clipboard, and assistant actions</string>
+    <string name="fgs_floating_action_pause">Pause</string>
+    <string name="fgs_floating_action_resume">Resume</string>
+    <string name="fgs_floating_action_stop">Stop</string>
+    <string name="fgs_capture_channel_name">Screen Capture</string>
+    <string name="fgs_capture_channel_desc">Temporary notification while capturing the screen for on-device OCR</string>
+    <string name="fgs_capture_title">Capturing Screen</string>
+    <string name="fgs_capture_text">Processing image locally to extract text</string>
+    <string name="reminders_channel_name">Reminders &amp; Automation</string>
+    <string name="reminders_channel_desc">Scheduled reminders and user-defined routine notifications</string>
+    <string name="fgs_special_use_explanation">Runs the user-activated floating assistant overlay bubble above other apps after explicit overlay permission is granted.</string>
+</resources>

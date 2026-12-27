@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">NEXUS</string>
+    <string name="app_tagline">هاتفك. ذكاؤك. تحكمك.</string>
+    <string name="fgs_floating_channel_name">المساعد العائم</string>
+    <string name="fgs_floating_channel_desc">إشعار مستمر عند تفعيل فقاعة المساعد العائم لـ NEXUS فوق التطبيقات الأخرى</string>
+    <string name="fgs_floating_title">مساعد NEXUS العائم نشط</string>
+    <string name="fgs_floating_text">اضغط على الفقاعة للوصول السريع للترجمة والحافظة والمساعد</string>
+    <string name="fgs_floating_action_pause">إيقاف مؤقت</string>
+    <string name="fgs_floating_action_resume">استئناف</string>
+    <string name="fgs_floating_action_stop">إيقاف</string>
+    <string name="fgs_capture_channel_name">التقاط الشاشة</string>
+    <string name="fgs_capture_channel_desc">إشعار مؤقت أثناء التقاط الشاشة لاستخراج النص</string>
+    <string name="fgs_capture_title">جارٍ التقاط الشاشة</string>
+    <string name="fgs_capture_text">يتم تحليل الصورة محلياً لاستخراج النص</string>
+    <string name="reminders_channel_name">التذكيرات والأتمتة</string>
+    <string name="reminders_channel_desc">إشعارات التذكيرات والروتين المجدول داخل NEXUS</string>
+    <string name="fgs_special_use_explanation">تشغيل فقاعة المساعد العائم فوق التطبيقات الأخرى بناءً على طلب المستخدم وبعد منح صلاحية الظهور فوق التطبيقات.</string>
+</resources>
